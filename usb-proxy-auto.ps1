@@ -640,6 +640,9 @@ if ($Mode -eq "SwitchToFlClash") {
         Start-Sleep -Milliseconds 500
         Write-Host "[USB-Proxy] Stopped background watcher task '$WatcherTaskName' so standalone FlClash stays active."
     }
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*usb-proxy-auto.ps1*' -and $_.CommandLine -like '*-Mode Watch*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Remove-AdbForward -Adb $adb -Local $LocalPort
     Restore-OriginalProxy -NoRelaunch | Out-Null
     Clear-ResidualUsbProxy -Port $LocalPort | Out-Null
@@ -695,16 +698,7 @@ $active = $false
 $lastState = ""
 $failStreak = 0
 
-if (-not $DisableTun -and (Resolve-FlClashExe)) {
-    $initFl = Get-FlClashState
-    if (-not $initFl.HasTun -or $initFl.ProfileId -ne $UsbTunProfileId) {
-        if (Enable-UsbTunViaFlClash -Port $LocalPort) {
-            Write-Log "[USB-Proxy] Unified FlClash TUN ready (Auto-Exit: Phone-USB -> fallback node)."
-        }
-    } else {
-        $script:UsingUsbTun = $true
-    }
-}
+# Keep normal FlClash untouched while waiting; only switch to USB-TUN once an authorized phone proxy is ready.
 
 try {
     while ($true) {
@@ -775,9 +769,10 @@ try {
                 Remove-AdbForward -Adb $adb -Local $LocalPort
                 if ($script:UsingUsbTun) {
                     Clear-ResidualUsbProxy -Port $LocalPort | Out-Null
+                    Resume-FlClashIfNeeded -ForceLaunch $true
                     $active = $false
                     $failStreak = 0
-                    Write-Log "[$(Get-Date -Format 'HH:mm:ss')] USB_OFF ($stateMsg) -> Removed ADB forward; FlClash Auto-Exit seamlessly fell back."
+                    Write-Log "[$(Get-Date -Format 'HH:mm:ss')] USB_OFF ($stateMsg) -> Removed ADB forward; restored normal FlClash (Base profile)."
                 } else {
                     Restore-OriginalProxy | Out-Null
                     $active = $false
@@ -786,12 +781,6 @@ try {
                 }
             }
         } else {
-            if ($script:UsingUsbTun) {
-                $fcState = Get-FlClashState
-                if (-not $fcState.HasTun -or $fcState.ProfileId -ne $UsbTunProfileId) {
-                    Enable-UsbTunViaFlClash -Port $LocalPort | Out-Null
-                }
-            }
             if ($stateMsg -ne $lastState) {
                 Write-Log "[$(Get-Date -Format 'HH:mm:ss')] Status: $stateMsg"
             }

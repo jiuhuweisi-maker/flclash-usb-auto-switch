@@ -4,11 +4,12 @@
 
 ## 核心特性
 
-1. **单配置 Mihomo `fallback` 无感秒切（不断网、不重启 FlClash）**
-   - 自动生成统一本地配置 `手机USB+热点无感切换`（ID `390000000000000001`），内建 `Auto-Exit` 故障转移组：
+1. **按需激活与无感切换（未连手机只跑常规 FlClash）**
+   - 开机后通过 `wscript.exe` + `launch-watch-silent.vbs` 全静默后台守护，**无黑框闪烁**；未连接手机或未开启手机代理时，守护进程安静待机，**完全不改动电脑原有 FlClash**。
+   - 一旦检测到已授权手机的 `7890` 代理端口，自动建立 ADB 转发并切换至统一本地配置 `手机USB+热点无感切换`（ID `390000000000000001`），内建 `Auto-Exit` 故障转移组：
      - **优先级 1**：`Phone-USB-SOCKS5`（`127.0.0.1:17890` → ADB 转发至手机 Clash/FlClash `7890`）
      - **优先级 2**：自动从你现有的 FlClash 配置里读取当前选中节点作为热点/WLAN 回落节点
-   - 插拔 USB 或开关手机端代理时，**电脑端 FlClash 与 TUN 虚拟网卡常驻不重启**，约 3 秒内自动切换出口。
+   - 拔掉 USB 或关掉手机代理时，自动清理 `17890` 转发并切回电脑原有的常规 FlClash 配置（`Base`）。
 2. **修复 FlClash 在 USB RNDIS / 移动网络下的关键阻塞**
    - 将 TUN MTU 从 `9000` 调整为 `1500`（匹配 RNDIS 与 WLAN 网卡 MTU，消除 HTTP/2 / gRPC 长流分片丢包）。
    - 添加 `AND,((NETWORK,UDP),(DST-PORT,443)),REJECT` 屏蔽 QUIC 强制回落 TCP。
@@ -23,6 +24,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | [usb-proxy-auto.ps1](./usb-proxy-auto.ps1) | 主守护与调度脚本（支持 `Watch` / `Once` / `Restore` / `SwitchToFlClash` / `Status`） |
+| [launch-watch-silent.vbs](./launch-watch-silent.vbs) | 通过 `wscript.exe` 无黑框静默拉起后台 `Watch` 守护的启动器 |
 | [修复FlClash配置.ps1](./修复FlClash配置.ps1) | 自动发现本机 FlClash 配置与节点并写入无感切换配置、MTU/QUIC/规则修复 |
 | [手机USB代理.bat](./手机USB代理.bat) | 手动启动前台监听窗口 |
 | [切回FlClash模式.bat](./切回FlClash模式.bat) | 停止后台守护任务并切回原始独立 FlClash 配置 |
@@ -44,8 +46,9 @@
    - 双击 [安装开机自启.bat](./安装开机自启.bat) 注册 `USBPhoneProxyWatcher`（登录后自动在后台静默运行，日志位于 `%LOCALAPPDATA%\usb-proxy-watch.log`）。
    - 或直接双击 [手机USB代理.bat](./手机USB代理.bat) 前台运行。
 2. **日常使用**：
-   - 插上手机 USB 并打开手机代理：约 2～5 秒自动切入手机隧道（TUN 全局接管）。
-   - 拔掉 USB 或关掉手机代理：自动清理 `17890` 转发，约 3 秒回落到电脑热点/WLAN 节点，**FlClash 不断线**。
+   - 未连手机开机：只正常运行电脑原本的 FlClash，后台静默监听、无黑窗。
+   - 插上手机 USB 并打开手机代理：约 2～5 秒自动切入手机 USB-TUN 隧道。
+   - 拔掉 USB 或关掉手机代理：自动清理 `17890` 转发并切回电脑常规 FlClash 配置。
 3. **诊断与回退**：
    - 双击 [USB代理状态诊断.bat](./USB代理状态诊断.bat) 查看全部链路状态。
    - 双击 [切回FlClash模式.bat](./切回FlClash模式.bat) 可停止自动守护并恢复原始 FlClash 配置。
