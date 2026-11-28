@@ -224,13 +224,24 @@ function Invoke-Adb([string]$Adb, [string[]]$Arguments, [int]$TimeoutMs = 5000) 
     }
 }
 
-function Get-AuthorizedDevice([string]$Adb) {
+function Get-AdbDeviceState([string]$Adb) {
     $lines = Invoke-Adb -Adb $Adb -Arguments @("devices")
+    $fallback = $null
     foreach ($line in $lines) {
         if ($line -match '^(\S+)\s+device\b') {
-            return $matches[1]
+            return @{ Serial = $matches[1]; State = "device" }
+        }
+        if (-not $fallback -and $line -match '^(\S+)\s+(unauthorized|offline|authorizing)\b') {
+            $fallback = @{ Serial = $matches[1]; State = $matches[2] }
         }
     }
+    if ($fallback) { return $fallback }
+    return @{ Serial = $null; State = "none" }
+}
+
+function Get-AuthorizedDevice([string]$Adb) {
+    $dev = Get-AdbDeviceState -Adb $Adb
+    if ($dev.State -eq "device") { return $dev.Serial }
     return $null
 }
 
@@ -585,7 +596,14 @@ function Restore-OriginalProxy([switch]$NoRelaunch) {
 }
 
 function Show-ProxyStatus([string]$Adb) {
-    $serial = Get-AuthorizedDevice -Adb $Adb
+    $dev = Get-AdbDeviceState -Adb $Adb
+    $serial = if ($dev.State -eq "device") { $dev.Serial } else { $null }
+    $deviceLabel = switch ($dev.State) {
+        "device" { "$($dev.Serial) (authorized)" }
+        "unauthorized" { "$($dev.Serial) (UNAUTHORIZED - check 'Allow USB debugging' on phone)" }
+        "none" { "none" }
+        default { "$($dev.Serial) ($($dev.State))" }
+    }
     $phoneListening = if ($serial) { Test-PhonePortListening -Adb $Adb -Serial $serial -Port $PhonePort } else { $false }
     $forwards = ((Invoke-Adb -Adb $Adb -Arguments @("forward", "--list")) | Where-Object { $_ -ne "" }) -join "; "
     $probeOk = Test-LocalProxyResponsive -Port $LocalPort
@@ -600,7 +618,7 @@ function Show-ProxyStatus([string]$Adb) {
 
     Write-Host "=== USB Proxy Status ==="
     Write-Host "ADB Path       : $Adb"
-    Write-Host "Android Device : $(if ($serial) { $serial } else { 'none' })"
+    Write-Host "Android Device : $deviceLabel"
     Write-Host "Phone Port ${PhonePort}: $(if ($phoneListening) { 'LISTENING' } else { 'not_listening' })"
     Write-Host "ADB Forward    : $(if ($forwards) { $forwards } else { 'none' })"
     Write-Host "Local :${LocalPort}  : $(if ($probeOk) { 'SOCKS5_OK' } else { 'not_ready' })"
@@ -702,12 +720,13 @@ $failStreak = 0
 
 try {
     while ($true) {
-        $serial = Get-AuthorizedDevice -Adb $adb
+        $dev = Get-AdbDeviceState -Adb $adb
+        $serial = if ($dev.State -eq "device") { $dev.Serial } else { $null }
         $ready = $false
         $stateMsg = ""
 
         if (-not $serial) {
-            $stateMsg = "waiting_device"
+            $stateMsg = if ($dev.State -ne "none") { "waiting_adb_$($dev.State):$($dev.Serial)" } else { "waiting_device" }
         } elseif ($active -and (Test-LocalProxyResponsive -Port $LocalPort)) {
             $ready = $true
             $stateMsg = "active:$serial"
