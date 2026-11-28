@@ -190,8 +190,42 @@ function Resolve-FlClashExe {
     return $null
 }
 
+function Invoke-Adb([string]$Adb, [string[]]$Arguments, [int]$TimeoutMs = 5000) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Adb
+    $escaped = foreach ($a in $Arguments) {
+        if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a }
+    }
+    $psi.Arguments = ($escaped -join " ")
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+        if (-not $p) { return @() }
+        try {
+            $outTask = $p.StandardOutput.ReadToEndAsync()
+            $errTask = $p.StandardError.ReadToEndAsync()
+            if (-not $p.WaitForExit($TimeoutMs)) {
+                try { $p.Kill() } catch {}
+                return @()
+            }
+            $stdout = $outTask.GetAwaiter().GetResult()
+            [void]$errTask.GetAwaiter().GetResult()
+            if ([string]::IsNullOrEmpty($stdout)) { return @() }
+            return ($stdout -split "`r?`n")
+        } finally {
+            $p.Dispose()
+        }
+    } catch {
+        return @()
+    }
+}
+
 function Get-AuthorizedDevice([string]$Adb) {
-    $lines = & $Adb devices 2>$null
+    $lines = Invoke-Adb -Adb $Adb -Arguments @("devices")
     foreach ($line in $lines) {
         if ($line -match '^(\S+)\s+device\b') {
             return $matches[1]
@@ -202,12 +236,12 @@ function Get-AuthorizedDevice([string]$Adb) {
 
 function Test-PhonePortListening([string]$Adb, [string]$Serial, [int]$Port) {
     $hexPort = ("{0:X4}" -f $Port)
-    $out = & $Adb -s $Serial shell "grep -E ':${hexPort} .* 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null" 2>$null
+    $out = Invoke-Adb -Adb $Adb -Arguments @("-s", $Serial, "shell", "grep -E ':${hexPort} .* 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null")
     return [bool]($out -and ($out | Out-String).Trim().Length -gt 0)
 }
 
 function Ensure-AdbForward([string]$Adb, [string]$Serial, [int]$Local, [int]$Remote, [switch]$ForceRebuild) {
-    $forwards = & $Adb forward --list 2>$null
+    $forwards = Invoke-Adb -Adb $Adb -Arguments @("forward", "--list")
     $exactPattern = "^" + [regex]::Escape($Serial) + "\s+tcp:" + $Local + "\s+tcp:" + $Remote + "\b"
     $hasExact = $false
     $hasLocalCollision = $false
@@ -224,15 +258,15 @@ function Ensure-AdbForward([string]$Adb, [string]$Serial, [int]$Local, [int]$Rem
         return
     }
     if ($hasExact -or $hasLocalCollision -or $ForceRebuild) {
-        & $Adb forward --remove "tcp:$Local" 2>$null | Out-Null
+        Invoke-Adb -Adb $Adb -Arguments @("forward", "--remove", "tcp:$Local") | Out-Null
     }
-    & $Adb -s $Serial forward "tcp:$Local" "tcp:$Remote" | Out-Null
+    Invoke-Adb -Adb $Adb -Arguments @("-s", $Serial, "forward", "tcp:$Local", "tcp:$Remote") | Out-Null
 }
 
 function Remove-AdbForward([string]$Adb, [int]$Local) {
-    $forwards = & $Adb forward --list 2>$null
+    $forwards = Invoke-Adb -Adb $Adb -Arguments @("forward", "--list")
     if ($forwards -and ($forwards -match "tcp:$Local\b")) {
-        & $Adb forward --remove "tcp:$Local" 2>$null | Out-Null
+        Invoke-Adb -Adb $Adb -Arguments @("forward", "--remove", "tcp:$Local") | Out-Null
     }
 }
 
@@ -553,7 +587,7 @@ function Restore-OriginalProxy([switch]$NoRelaunch) {
 function Show-ProxyStatus([string]$Adb) {
     $serial = Get-AuthorizedDevice -Adb $Adb
     $phoneListening = if ($serial) { Test-PhonePortListening -Adb $Adb -Serial $serial -Port $PhonePort } else { $false }
-    $forwards = (& $Adb forward --list 2>$null) -join "; "
+    $forwards = ((Invoke-Adb -Adb $Adb -Arguments @("forward", "--list")) | Where-Object { $_ -ne "" }) -join "; "
     $probeOk = Test-LocalProxyResponsive -Port $LocalPort
     $inet = Get-ItemProperty -LiteralPath $RegPath
     $fc = Get-FlClashState
@@ -580,6 +614,7 @@ function Show-ProxyStatus([string]$Adb) {
 }
 
 $adb = Resolve-AdbPath
+Invoke-Adb -Adb $adb -Arguments @("start-server") -TimeoutMs 8000 | Out-Null
 
 if ($Mode -eq "Status") {
     Show-ProxyStatus -Adb $adb
