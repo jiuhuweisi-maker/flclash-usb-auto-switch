@@ -156,9 +156,13 @@ for d in [
         domains.append(d)
 ff["domain"] = domains
 
-dns_override_keys = patch.setdefault("dns-override-keys", [])
+dns_override_keys = [
+    k for k in list(patch.get("dns-override-keys") or [])
+    if k not in ("default-nameserver", "nameserver", "fallback", "proxy-server-nameserver")
+]
 if "fallback-filter" not in dns_override_keys:
     dns_override_keys.append("fallback-filter")
+patch["dns-override-keys"] = dns_override_keys
 
 sp["flutter.config"] = json.dumps(fc, ensure_ascii=False, separators=(",", ":"))
 sp_path.write_text(json.dumps(sp, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -307,6 +311,8 @@ if base_path and base_path.exists():
             print(f"Patched base profile {base_id}.yaml: rules={len(rules)}.")
 
 # 3. Create / maintain unified seamless profile (390000000000000001.yaml)
+# Keep only LAN / private / proxy-server CIDRs DIRECT; route all public traffic & DoH/DoT DNS
+# through Phone-USB so PC works over a plain USB debugging cable without Wi-Fi or USB tethering.
 usb_rules = list(proxy_ip_rules) + [
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -318,58 +324,10 @@ usb_rules = list(proxy_ip_rules) + [
     "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
     "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
     quic_rule,
-    "DOMAIN,cn.bing.com,DIRECT",
 ]
 for d in ms_copilot_domains + google_ai_domains:
     usb_rules.append(f"DOMAIN-SUFFIX,{d},Phone-USB")
-for d in [
-    "delivery.mp.microsoft.com",
-    "windowsupdate.com",
-    "officecdn.microsoft.com",
-    "cdn.office.net",
-    "sharepoint.cn",
-    "partner.outlook.cn",
-    "microsoftonline.cn",
-    "windowsazure.cn",
-    "chinacloudapi.cn",
-    "msftconnecttest.com",
-    "msftncsi.com",
-    "apple.com.cn",
-    "icloud.com.cn",
-    "steamchina.com",
-    "steamcontent.com",
-    "qq.com",
-    "weixin.com",
-    "gtimg.com",
-    "qqmail.com",
-    "bilibili.com",
-    "hdslb.com",
-    "taobao.com",
-    "tmall.com",
-    "alicdn.com",
-    "alipay.com",
-    "aliyundrive.com",
-    "alipan.com",
-    "jd.com",
-    "360buyimg.com",
-    "baidu.com",
-    "baidustatic.com",
-    "zhihu.com",
-    "zhimg.com",
-    "douyin.com",
-    "xiaohongshu.com",
-    "163.com",
-    "126.net",
-    "netease.com",
-    "weibo.com",
-    "douban.com",
-    "meituan.com",
-    "edu.cn",
-    "gov.cn",
-    "cn",
-]:
-    usb_rules.append(f"DOMAIN-SUFFIX,{d},DIRECT")
-usb_rules.extend(["GEOIP,CN,DIRECT", "MATCH,Phone-USB"])
+usb_rules.append("MATCH,Phone-USB")
 
 usb_proxies = [
     {
@@ -432,8 +390,17 @@ usb_profile_obj = {
             "localhost.ptlogin2.qq.com",
         ],
         "default-nameserver": ["223.5.5.5", "119.29.29.29"],
-        "nameserver": ["https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"],
-        "fallback": ["tls://8.8.4.4", "tls://1.1.1.1"],
+        "proxy-server-nameserver": ["https://223.5.5.5/dns-query#Phone-USB"],
+        "nameserver": [
+            "https://223.5.5.5/dns-query#Phone-USB",
+            "https://1.1.1.1/dns-query#Phone-USB",
+            "tls://8.8.4.4#Phone-USB",
+        ],
+        "nameserver-policy": {},
+        "fallback": [
+            "tls://8.8.4.4#Phone-USB",
+            "https://1.1.1.1/dns-query#Phone-USB",
+        ],
         "fallback-filter": {
             "geoip": True,
             "geoip-code": "CN",
