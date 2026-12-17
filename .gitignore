@@ -1,6 +1,12 @@
 backups/
 *.bak
 *.log
+*.local.json
 tmp/
 .DS_Store
 Thumbs.db
+.workbuddy/
+修复移动网美国VPS配置.ps1
+修复移动网美国VPS配置.bat
+switch-tailscale-us-split.ps1
+切换Tailscale美国分流.bat
